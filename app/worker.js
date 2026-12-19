@@ -1,5 +1,5 @@
 /* Web Worker: semua pengolahan berat di sini supaya layar tetap lancar. */
-importScripts('core.js?v=2');
+importScripts('core.js?v=3');
 var S = self.ScanCore;
 var store = {}; // key -> { rgba, w, h, warpKey, warp, ww, wh }
 

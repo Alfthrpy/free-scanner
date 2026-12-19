@@ -23,16 +23,10 @@
     var upd = function () { var on = modes.querySelector('.on'); hint.textContent = on ? hints[on.dataset.mode] || '' : ''; };
     new MutationObserver(upd).observe(modes, { subtree: true, attributes: true, attributeFilter: ['class'] }); upd();
   }
-  // layar edit: tombol Kembali ke daftar, dan Atur tepi pindah ke baris alat
-  var P = window.__P, back = document.getElementById('editBack'), tools = document.querySelector('#edit .tools');
-  if (P && back && tools) {
-    var tb = document.createElement('button'); tb.className = 'tool'; tb.type = 'button';
-    tb.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Atur tepi';
-    tb.onclick = function () { back.click(); };
-    tools.insertBefore(tb, tools.firstChild);
-    var kb = back.cloneNode(false); kb.id = 'editClose'; kb.textContent = '‹ Daftar';
-    back.parentNode.replaceChild(kb, back); back.hidden = true; document.body.appendChild(back);
-    kb.onclick = function () {
+  // layar edit: panah kembali ke daftar (konfirmasi bila halaman belum disimpan)
+  var P = window.__P, close = document.getElementById('editClose');
+  if (P && close) {
+    close.onclick = function () {
       var m = /(\d+)/.exec(document.getElementById('editTitle').textContent), n = m ? +m[1] : 0;
       var isNew = n > P.pages().length;
       if (isNew && !confirm('Halaman ini belum disimpan. Buang?')) return;

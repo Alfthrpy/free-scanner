@@ -18,6 +18,12 @@ Semua proses terjadi di perangkat pengguna. Foto dan file tidak diunggah ke serv
 - Kompres otomatis ke batas ukuran (misalnya 200 KB, 500 KB, 1 MB). Halaman hitam putih disimpan 1-bit supaya kecil tapi tetap tajam.
 - Bisa dipasang sebagai aplikasi (PWA) dan halaman tersimpan di perangkat.
 
+## Tampilan
+
+Tampilan mengikuti kanvas desain "Pindai Berkas": latar netral, satu aksen biru tinta, status selalu berupa kata dan ikon (bukan warna saja), target sentuh minimal 44 px, aksi utama di bawah. Token ada di awal `app/style.css`. Font Schibsted Grotesk dan IBM Plex Mono (SIL OFL 1.1) disajikan dari `app/fonts/`, jadi tidak butuh internet.
+
+Hasil unduhan menampilkan vonis ukuran terhadap batas: Aman (sampai 85% batas), Mepet, atau Melebihi batas, lengkap dengan bilah ukuran per halaman.
+
 ## Struktur
 
 ```

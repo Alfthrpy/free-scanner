@@ -111,18 +111,45 @@
   }
   function kb(n) { return n >= 1048576 ? (n / 1048576).toFixed(2).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
   function safeName(s) { return (s || 'dokumen').trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, '_').slice(0, 80) || 'dokumen'; }
-  function addResult(blob, name, note) {
-    var url = URL.createObjectURL(blob), d = document.createElement('div'); d.className = 'res';
-    d.innerHTML = '<div class="meta"><b></b><span></span></div><a download>Unduh</a>';
-    d.querySelector('b').textContent = name;
-    d.querySelector('span').textContent = kb(blob.size) + (blob.type === 'application/pdf' ? ' · PDF' : ' · JPG') + (note ? ' · ' + note : '');
-    var a = d.querySelector('a'); a.href = url; a.download = name;
+  var CHIP_ICON = { good: 'M5 12l5 5 9-10', warn: 'M12 8v5M12 16.5v.5', bad: 'M7 7l10 10M17 7L7 17' };
+  var CHIP_TXT = { good: 'Aman', warn: 'Mepet', bad: 'Melebihi batas' };
+  // kartu hasil: vonis ukuran terhadap batas (Aman <= 85%, Mepet sampai batas, Melebihi di atasnya)
+  function addResult(blob, name, note, opt) {
+    opt = opt || {};
+    var url = URL.createObjectURL(blob), d = document.createElement('div'), size = blob.size, limit = opt.limit || 0;
+    var st = !limit ? null : size > limit ? 'bad' : size > limit * 0.85 ? 'warn' : 'good';
+    d.className = 'res' + (st === 'bad' || st === 'warn' ? ' ' + st : '');
+    var sub = !limit ? 'Tanpa batas ukuran' : size > limit ? 'Lewat ' + kb(size - limit) + ' dari batas ' + kb(limit) : 'Sisa ' + kb(limit - size) + ' dari batas ' + kb(limit);
+    var parts = opt.parts && opt.parts.length ? opt.parts : [{ label: '', size: size }];
+    var scale = Math.max(limit, size) || 1;
+    d.innerHTML = '<div class="top"><div><div class="big"></div><div class="sub"></div></div></div><div class="gauge"></div><div class="name"></div><div class="sub fmt"></div><div class="acts"><a download>Unduh</a></div>';
+    d.querySelector('.big').textContent = kb(size);
+    d.querySelector('.sub').textContent = sub;
+    if (st) {
+      var chip = document.createElement('span'); chip.className = 'chip ' + st;
+      chip.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + CHIP_ICON[st] + '"/></svg>';
+      chip.appendChild(document.createTextNode(CHIP_TXT[st])); d.querySelector('.top').appendChild(chip);
+    }
+    var g = d.querySelector('.gauge');
+    parts.forEach(function (p) { var i = document.createElement('i'); i.style.width = (p.size / scale * 100).toFixed(2) + '%'; g.appendChild(i); });
+    if (limit) {
+      var m = document.createElement('span'); m.className = 'lim'; m.style.left = (limit / scale * 100).toFixed(2) + '%'; g.appendChild(m);
+      var lb = document.createElement('div'); lb.className = 'limlbl'; lb.textContent = 'batas ' + kb(limit); g.parentNode.insertBefore(lb, g.nextSibling);
+    }
+    if (opt.parts && opt.parts.length > 1) {
+      var ul = document.createElement('ul');
+      opt.parts.forEach(function (p) { var li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span'); a.textContent = p.label; b.textContent = kb(p.size); li.appendChild(a); li.appendChild(b); ul.appendChild(li); });
+      d.insertBefore(ul, d.querySelector('.name'));
+    }
+    d.querySelector('.name').textContent = name;
+    d.querySelector('.fmt').textContent = (blob.type === 'application/pdf' ? 'PDF' : 'JPG') + (note ? ' · ' + note : '');
+    var acts = d.querySelector('.acts'), a = acts.querySelector('a'); a.href = url; a.download = name;
     try {
       var file = new File([blob], name, { type: blob.type });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         var b = document.createElement('button'); b.className = 'alt'; b.textContent = 'Bagikan';
         b.onclick = function () { navigator.share({ files: [file], title: name }).catch(function () {}); };
-        d.appendChild(b);
+        acts.appendChild(b);
       }
     } catch (e) {}
     $('results').appendChild(d);
@@ -186,7 +213,7 @@
     }).then(function (pdf) {
       var nb = info.filter(function (x) { return x.bin; }).length;
       info.forEach(function (x) { if (x.img.close) x.img.close(); });
-      return { pdf: pdf, note: nb ? nb + ' hlm hitam putih dipadatkan' : '' };
+      return { pdf: pdf, note: nb ? nb + ' hlm hitam putih dipadatkan' : '', parts: info.map(function (x, i) { return { label: 'Hal. ' + (i + 1), size: x.enc.size }; }) };
     });
   }
 
@@ -205,14 +232,14 @@
         return loadImg(p.blob).then(function (img) {
           return fitJpeg(img, target).then(function (r) {
             if (img.close) img.close();
-            addResult(r.blob, name + (pages.length > 1 ? '_' + (i + 1) : '') + '.jpg');
+            addResult(r.blob, name + (pages.length > 1 ? '_' + (i + 1) : '') + '.jpg', '', { limit: limKB * 1024 });
             if (target && r.blob.size > target) P.toast('Halaman ' + (i + 1) + ' masih di atas batas. Coba mode Hitam putih.', 4000);
           });
         });
       });
     } else {
       work = buildPdf(pages, target).then(function (r) {
-        addResult(r.pdf, name + '.pdf', r.note);
+        addResult(r.pdf, name + '.pdf', r.note, { limit: limKB * 1024, parts: r.parts });
         if (target && r.pdf.size > target) P.toast('PDF masih di atas batas. Kurangi halaman atau pakai mode Hitam putih.', 4500);
       });
     }

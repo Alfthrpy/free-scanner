@@ -1,0 +1,7 @@
+Font yang dipakai aplikasi ini, keduanya berlisensi SIL Open Font License 1.1
+(https://openfontlicense.org), boleh dipakai dan disebarkan ulang:
+
+- Schibsted Grotesk (Schibsted Media Group) - schibsted-grotesk.woff2, subset Latin, bobot variabel 400-700
+- IBM Plex Mono (IBM) - plexmono-500.woff2, subset Latin, bobot 500
+
+Diambil dari Google Fonts dan disajikan dari folder ini supaya aplikasi tetap jalan tanpa internet.
