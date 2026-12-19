@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>Pindai Berkas</title>
+<meta name="description" content="Scanner dokumen di browser: luruskan, tajamkan, dan ekspor PDF/JPG dengan batas ukuran. Foto tidak dikirim ke server.">
+<meta name="theme-color" content="#0f3d3e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+
+<!-- BERANDA -->
+<section id="home" class="screen active">
+  <header class="bar">
+    <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>Pindai Berkas</span></div>
+    <button id="btnClear" class="ghost small" hidden>Hapus semua</button>
+  </header>
+  <main class="home-main">
+    <div id="empty" class="empty">
+      <div class="hero"><img src="icon.svg" alt="" width="56" height="56"><h1>Scan berkas CPNS jadi rapi seperti hasil mesin scanner</h1><p>Tepi kertas dicari otomatis, diluruskan, bayangan dihapus, lalu ditajamkan. Gabung beberapa file jadi satu PDF dan kecilkan sesuai batas ukuran.</p></div>
+      <ol class="steps"><li><b>Ambil</b>Foto lewat Kamera, pilih dari Galeri, atau Impor PDF</li><li><b>Rapikan</b>Atur tepi lalu pilih mode Ajaib, Warna, atau Hitam putih</li><li><b>Pilih</b>Centang halaman yang mau dijadikan satu file</li><li><b>Simpan</b>PDF atau JPG dengan batas ukuran, misalnya 200 KB</li></ol>
+      <div class="tipcard"><b>Biar hasilnya bagus</b><ul class="tips"><li>Taruh kertas di alas yang warnanya beda, meja gelap paling bagus.</li><li>Cahaya terang dan rata, hindari pantulan lampu kilat.</li><li>Semua tepi kertas masuk foto, HP sejajar di atas kertas.</li></ul></div>
+      <p class="privacy">Semua diproses di HP kamu. Foto dan file tidak diunggah ke mana pun.</p>
+    </div>
+    <div id="pages" class="pages"></div>
+  </main>
+  <footer class="actions">
+    <label class="btn primary big">
+      <input id="inCam" type="file" accept="image/*" capture="environment" hidden>
+      <svg viewBox="0 0 24 24"><path d="M9 4h6l1.5 2H20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3.5z"/><circle cx="12" cy="13" r="4"/></svg>
+      Kamera
+    </label>
+    <label class="btn big">
+      <input id="inGal" type="file" accept="image/*" multiple hidden>
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 16l5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.5"/></svg>
+      Galeri
+    </label>
+    <label class="btn big">
+      <input id="inFile" type="file" accept="application/pdf,image/*" multiple hidden>
+      <svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 14h6M12 11v6"/></svg>
+      Impor PDF
+    </label>
+    <button id="btnExport" class="btn big accent" disabled>
+      <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>
+      Simpan <span id="nPages"></span>
+    </button>
+  </footer>
+</section>
+
+<!-- ATUR TEPI -->
+<section id="crop" class="screen dark">
+  <header class="bar">
+    <button id="cropBack" class="ghost">Batal</button>
+    <span class="title">Atur tepi</span>
+    <button id="cropNext" class="primary small">Lanjut</button>
+  </header>
+  <div id="cropWrap" class="stage">
+    <canvas id="cropCanvas"></canvas>
+    <canvas id="loupe" width="150" height="150"></canvas>
+    <div id="cropBusy" class="busy" hidden><div class="spin"></div><span>Mencari tepi kertas…</span></div>
+  </div>
+  <div id="cropHint" class="hint">Geser titik bulat ke sudut kertas.</div>
+  <footer class="tools">
+    <button id="btnDetect" class="tool"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path d="M9 12h6"/></svg>Otomatis</button>
+    <button id="btnFull" class="tool"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>Seluruh foto</button>
+    <label class="tool sel"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="1"/><path d="M9 8h6M9 12h6"/></svg><span class="lbl">Ukuran kertas</span>
+      <select id="selRatio">
+        <option value="0">Ukuran: otomatis</option>
+        <option value="0.7071">A4</option>
+        <option value="0.6515">F4 / Folio</option>
+        <option value="1.5852">KTP / kartu</option>
+        <option value="0.6667">Pas foto 2:3 / 4:6</option>
+        <option value="0.75">Pas foto 3:4</option>
+      </select>
+    </label>
+  </footer>
+</section>
+
+<!-- PENINGKATAN -->
+<section id="edit" class="screen dark">
+  <header class="bar">
+    <button id="editBack" class="ghost">Tepi</button>
+    <span class="title" id="editTitle">Halaman</span>
+    <button id="editSave" class="primary small">Simpan</button>
+  </header>
+  <div class="stage" id="editStage">
+    <img id="editImg" alt="Hasil scan">
+    <div id="editBusy" class="busy" hidden><div class="spin"></div><span>Memproses…</span></div>
+  </div>
+  <div class="modes" id="modes">
+    <button data-mode="magic">Ajaib</button>
+    <button data-mode="color">Warna</button>
+    <button data-mode="gray">Abu-abu</button>
+    <button data-mode="bw">Hitam putih</button>
+    <button data-mode="original">Asli</button>
+  </div>
+  <div class="sliders">
+    <label>Ketajaman <input id="rSharp" type="range" min="0" max="2" step="0.1" value="1"><output id="oSharp">1.0</output></label>
+    <label>Tebal tinta <input id="rCon" type="range" min="-1" max="1" step="0.1" value="0"><output id="oCon">0</output></label>
+  </div>
+  <footer class="tools">
+    <button id="rotL" class="tool"><svg viewBox="0 0 24 24"><path d="M4 8a8 8 0 1 1 1 8"/><path d="M4 3v5h5"/></svg>Putar kiri</button>
+    <button id="rotR" class="tool"><svg viewBox="0 0 24 24"><path d="M20 8a8 8 0 1 0-1 8"/><path d="M20 3v5h-5"/></svg>Putar kanan</button>
+    <button id="cmpBtn" class="tool"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><rect x="3" y="5" width="18" height="14" rx="1"/></svg>Tahan: sebelum</button>
+  </footer>
+</section>
+
+<!-- EKSPOR -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-body">
+    <div class="sheet-head"><b>Simpan berkas</b><button id="sheetClose" class="ghost small">Tutup</button></div>
+    <label class="field">Nama file
+      <input id="fName" type="text" value="dokumen" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="field">Format
+      <div class="seg" id="segFmt">
+        <button data-v="pdf" class="on">PDF (1 file)</button>
+        <button data-v="jpg">JPG (per halaman)</button>
+      </div>
+    </div>
+    <label class="field">Batas ukuran file
+      <select id="fLimit">
+        <option value="0">Tanpa batas (kualitas tertinggi)</option>
+        <option value="100">Maks 100 KB</option>
+        <option value="200">Maks 200 KB</option>
+        <option value="300">Maks 300 KB</option>
+        <option value="500">Maks 500 KB</option>
+        <option value="1024" selected>Maks 1 MB</option>
+        <option value="2048">Maks 2 MB</option>
+        <option value="c">Isi sendiri…</option>
+      </select>
+    </label>
+    <label class="field" id="customWrap" hidden>Batas (KB)
+      <input id="fCustom" type="number" min="30" step="10" value="400" inputmode="numeric">
+    </label>
+    <p class="note">Cek batas ukuran dan format di pengumuman instansi. Ukuran dibuat sedikit di bawah batas supaya aman. Halaman mode Hitam putih jadi jauh lebih kecil dan tetap tajam.</p>
+    <button id="btnMake" class="btn primary big wide">Buat file</button>
+    <div id="results"></div>
+  </div>
+</div>
+
+<div id="importBusy" class="busy fixed" hidden><div class="spin"></div><span>Membuka…</span></div>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js?v=1"></script>
+<script src="import.js?v=1"></script>
+<script src="export.js?v=1"></script>
+<script src="select.js?v=1"></script>
+<script src="ui.js?v=1"></script>
+</body>
+</html>
