@@ -111,7 +111,7 @@
       return P.call({ op: 'load', key: key, buf: data.data.buffer, w: w, h: h }, [data.data.buffer]).then(function () {
         p.key = key; p.src = { w: w, h: h, canvas: dv, k: dv.width / w };
         p.corners = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
-        p.rot = 0; p.mode = 'original'; p.sharp = 0; p.contrast = 0; p.ratio = p.ratio || 0;
+        p.rot = 0; p.mode = 'original'; p.sharp = 0; p.contrast = 0; p.ratio = p.ratio || 0; p.noQa = true;
         busy.hidden = true;
         P.openEdit(i);
       });
