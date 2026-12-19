@@ -3,7 +3,7 @@
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var MAX_SRC = 3200;            // sisi terpanjang foto sumber yang diproses
-  var worker = new Worker('worker.js?v=1');
+  var worker = new Worker('worker.js?v=2');
   var seq = 0, waiting = {};
   worker.onmessage = function (ev) {
     var m = ev.data, p = waiting[m.id]; delete waiting[m.id];
@@ -38,7 +38,7 @@
     db().then(function (d) {
       var tx = d.transaction('pages', 'readwrite'), st = tx.objectStore('pages');
       st.clear();
-      pages.forEach(function (p, i) { st.put({ id: p.id, order: i, blob: p.blob, w: p.w, h: p.h, ratio: p.ratio, mode: p.mode }); });
+      pages.forEach(function (p, i) { st.put({ id: p.id, order: i, blob: p.blob, w: p.w, h: p.h, ratio: p.ratio, mode: p.mode, warn: p.warn || null }); });
     }).catch(function () {});
   }
   function loadAll() {
@@ -50,7 +50,7 @@
       });
     }).then(function (rows) {
       rows.sort(function (a, b) { return a.order - b.order; });
-      rows.forEach(function (r) { pages.push({ id: r.id, blob: r.blob, w: r.w, h: r.h, ratio: r.ratio, mode: r.mode, url: URL.createObjectURL(r.blob) }); });
+      rows.forEach(function (r) { pages.push({ id: r.id, blob: r.blob, w: r.w, h: r.h, ratio: r.ratio, mode: r.mode, warn: r.warn || null, url: URL.createObjectURL(r.blob) }); });
       renderPages();
     }).catch(function () {});
   }
@@ -124,18 +124,35 @@
   function runDetect() {
     $('cropBusy').hidden = false;
     return call({ op: 'detect', key: cur.key }).then(function (r) {
-      cur.corners = r.corners;
+      cur.corners = r.corners; cur.det = r; cur.qa = null; cur.qaKey = null;
       $('cropBusy').hidden = true;
-      $('cropHint').textContent = r.confidence > 0
-        ? 'Tepi kertas ditemukan. Geser titik bulat kalau belum pas.'
-        : 'Tepi kertas belum ketemu. Geser titik bulat ke sudut kertas.';
+      updateHint();
       drawCrop();
     }).catch(function (e) {
       console.error(e); $('cropBusy').hidden = true;
       setFull(); toast('Deteksi otomatis gagal, atur sudut manual ya.');
     });
   }
+  // Petunjuk sesuai hasil deteksi: yang diminta bukan sekadar "geser kalau belum pas",
+  // tapi apa yang sebenarnya bermasalah dan apa yang harus dilakukan.
+  function weakSides() {
+    var d = cur && cur.det, out = [];
+    if (d && d.sides) d.sides.forEach(function (v, i) { if (v < 0.6) out.push(i); });
+    return out;
+  }
+  function updateHint() {
+    var d = cur && cur.det, el = $('cropHint'), msg, sev = '';
+    if (!d) { el.textContent = 'Geser titik bulat ke sudut kertas.'; el.className = 'hint'; return; }
+    var touch = d.touches ? d.touches.filter(Boolean).length : 0, weak = weakSides();
+    if (d.confidence <= 0) { msg = 'Tepi kertas belum ketemu. Geser titik bulat ke sudut kertas, atau foto ulang di alas yang warnanya beda.'; sev = 'bad'; }
+    else if (touch > 0 && touch < 4) { msg = 'Kertas terpotong di tepi foto, jadi sudutnya tebakan. Foto ulang dengan seluruh kertas masuk, atau pilih Ukuran kertas di bawah.'; sev = 'warn'; }
+    else if (weak.length) { msg = 'Sisi bergaris merah belum pasti (tertutup tangan, bayangan, atau warna sama dengan meja). Geser titik di ujungnya.'; sev = 'warn'; }
+    else if (d.confidence < 0.6) { msg = 'Tepi kurang yakin. Periksa tiap sudut sebelum lanjut.'; sev = 'warn'; }
+    else msg = 'Tepi kertas ditemukan. Geser titik bulat kalau belum pas.';
+    el.textContent = msg; el.className = 'hint ' + sev;
+  }
   function setFull() {
+    cur.det = null; updateHint();
     var w = cur.src.w, h = cur.src.h;
     cur.corners = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
     drawCrop();
@@ -163,6 +180,11 @@
     ctx.restore();
     ctx.lineWidth = 2.5 * dpr; ctx.strokeStyle = '#e8a33d';
     ctx.beginPath(); P.forEach(function (p, i) { if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); }); ctx.closePath(); ctx.stroke();
+    weakSides().forEach(function (i) {
+      var a = P[i], b = P[(i + 1) % 4];
+      ctx.save(); ctx.setLineDash([9 * dpr, 7 * dpr]); ctx.lineWidth = 3.5 * dpr; ctx.strokeStyle = '#ff5a4d';
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore();
+    });
     P.forEach(function (p, i) {
       ctx.beginPath(); ctx.arc(p.x, p.y, (drag === i ? 15 : 12) * dpr, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(232,163,61,0.35)'; ctx.fill();
@@ -209,7 +231,12 @@
     cur.corners[drag] = { x: Math.max(0, Math.min(cur.src.w, q.x)), y: Math.max(0, Math.min(cur.src.h, q.y)) };
     drawCrop();
   });
-  function endDrag() { if (drag < 0) return; drag = -1; lp.style.display = 'none'; drawCrop(); }
+  function endDrag() {
+    if (drag < 0) return;
+    if (cur.det && cur.det.sides) { cur.det.sides[drag] = 1; cur.det.sides[(drag + 3) % 4] = 1; cur.det.touches = cur.det.touches.map(function (t, i) { return i === drag ? false : t; }); }
+    cur.qa = null; cur.qaKey = null;   // sudut berubah: penilaian kejelasan harus diulang
+    drag = -1; lp.style.display = 'none'; updateHint(); drawCrop();
+  }
   cc.addEventListener('pointerup', endDrag); cc.addEventListener('pointercancel', endDrag);
   window.addEventListener('resize', function () { drawCrop(); });
 
@@ -227,7 +254,7 @@
 
   $('btnDetect').onclick = function () { if (cur) runDetect(); };
   $('btnFull').onclick = function () { if (cur) setFull(); };
-  $('selRatio').onchange = function () { if (cur) cur.ratio = +this.value; };
+  $('selRatio').onchange = function () { if (cur) { cur.ratio = +this.value; cur.qa = null; cur.qaKey = null; } };
   $('cropBack').onclick = function () {
     if (cur && cur.isNew) { call({ op: 'drop', key: cur.key }); cur = null; queue = []; }
     show(editingIndex >= 0 || cur ? 'edit' : 'home');
@@ -263,8 +290,52 @@
           if (prevUrl) URL.revokeObjectURL(prevUrl);
           prevUrl = URL.createObjectURL(o.blob); $('editImg').src = prevUrl;
           $('editBusy').hidden = true;
+          runAssess(my);
         });
       }).catch(function (e) { console.error(e); $('editBusy').hidden = true; toast('Gagal memproses. Coba atur tepi lagi.'); });
+  }
+  // ---------- kejelasan foto: peringatan yang tidak memblokir ----------
+  function runAssess(my) {
+    if (!cur || cur.imported || cur.noQa || !cur.key) { renderQa(); return; }
+    var key = JSON.stringify([cur.corners, cur.ratio || 0]);
+    if (cur.qa && cur.qaKey === key) { renderQa(); return; }
+    var target = cur;
+    call({ op: 'assess', key: cur.key, corners: cur.corners, ratio: cur.ratio })
+      .then(function (qa) { if (cur !== target) return; target.qa = qa; target.qaKey = key; target.qaSeen = {}; renderQa(); })
+      .catch(function (e) { console.error(e); });
+  }
+  function retake() {
+    if (!cur || !cur.isNew) return;
+    call({ op: 'drop', key: cur.key }); cur = null; queue = []; show('home'); $('inCam').click();
+  }
+  function renderQa() {
+    var box = $('qa'), q = cur && cur.qa, items = [];
+    box.innerHTML = '';
+    if (q) {
+      var canRetake = cur.isNew;
+      var blurTxt = q.blur === 'bad' ? 'Foto buram, teks kecil sulit dibaca.' : 'Foto agak buram, teks kecil bisa sulit dibaca.';
+      if ((q.blur === 'bad' || q.blur === 'soft') && !cur.qaSeen.blur) items.push({ k: 'blur', sev: q.blur === 'bad' ? 'bad' : 'warn', t: blurTxt, s: 'Tahan HP sampai fokus, lalu ambil lagi.', retake: canRetake });
+      if (q.glare && !cur.qaSeen.glare) items.push({ k: 'glare', sev: 'warn', t: 'Ada pantulan cahaya di kertas, sebagian tulisan bisa hilang.', s: 'Miringkan HP sedikit atau matikan lampu kilat.', retake: canRetake });
+      if (q.dark && !cur.qaSeen.dark) items.push({ k: 'dark', sev: 'warn', t: 'Foto terlalu gelap.', s: 'Cari tempat lebih terang lalu ambil lagi.', retake: canRetake });
+      if (q.orient && q.orient.sideways && cur.rot % 2 === 0 && !cur.qaSeen.side) items.push({ k: 'side', sev: 'info', t: 'Teks tampak menyamping.', rot: true });
+    }
+    items.slice(0, 2).forEach(function (it) {
+      var d = document.createElement('div'); d.className = 'qa-item ' + it.sev;
+      d.innerHTML = '<div class="qa-t"></div><div class="qa-b"></div>';
+      d.querySelector('.qa-t').textContent = it.t + (it.s ? ' ' + it.s : '');
+      var b = d.querySelector('.qa-b');
+      function btn(label, fn, alt) { var x = document.createElement('button'); x.type = 'button'; x.textContent = label; if (alt) x.className = 'alt'; x.onclick = fn; b.appendChild(x); }
+      if (it.rot) {
+        btn('Putar kiri', function () { cur.rot = (cur.rot + 3) % 4; cur.qaSeen.side = true; updatePreview(); });
+        btn('Putar kanan', function () { cur.rot = (cur.rot + 1) % 4; cur.qaSeen.side = true; updatePreview(); });
+        btn('Biarkan', function () { cur.qaSeen.side = true; renderQa(); }, true);
+      } else {
+        if (it.retake) btn('Foto ulang', retake);
+        btn('Lanjutkan saja', function () { cur.qaSeen[it.k] = true; renderQa(); }, true);
+      }
+      box.appendChild(d);
+    });
+    box.hidden = !items.length;
   }
   Array.prototype.forEach.call($('modes').children, function (b) {
     b.onclick = function () { cur.mode = b.dataset.mode; setModeButtons(); updatePreview(); };
@@ -301,6 +372,7 @@
       .then(function (x) {
         if (page.url) URL.revokeObjectURL(page.url);
         page.blob = x.o.blob; page.w = x.res.w; page.h = x.res.h; page.url = URL.createObjectURL(x.o.blob);
+        page.warn = page.qa && (page.qa.blur === 'soft' || page.qa.blur === 'bad') ? page.qa.blur : null;
         if (editingIndex >= 0) pages[editingIndex] = page; else pages.push(page);
         page.isNew = false;
         $('editBusy').hidden = true; $('editBusy').querySelector('span').textContent = 'Memproses…';
@@ -344,6 +416,7 @@
       var d = document.createElement('div'); d.className = 'page';
       d.innerHTML = '<span class="num">' + (i + 1) + '</span><img alt="Halaman ' + (i + 1) + '"><div class="row">' +
         '<button data-a="l" title="Geser kiri">' + ICON.left + '</button><button data-a="d" title="Hapus">' + ICON.del + '</button><button data-a="r" title="Geser kanan">' + ICON.right + '</button></div>';
+      if (p.warn) { var bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = p.warn === 'bad' ? 'Buram' : 'Agak buram'; d.appendChild(bd); }
       d.querySelector('img').src = p.url;
       d.querySelector('img').onclick = function () { openEdit(i); };
       d.querySelector('[data-a=l]').onclick = function () { if (i > 0) { pages.splice(i - 1, 0, pages.splice(i, 1)[0]); saveAll(); renderPages(); } };

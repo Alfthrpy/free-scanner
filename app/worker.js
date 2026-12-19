@@ -1,5 +1,5 @@
 /* Web Worker: semua pengolahan berat di sini supaya layar tetap lancar. */
-importScripts('core.js?v=1');
+importScripts('core.js?v=2');
 var S = self.ScanCore;
 var store = {}; // key -> { rgba, w, h, warpKey, warp, ww, wh }
 
@@ -18,7 +18,7 @@ function getWarp(e) {
     var sz = S.outputSize(e.corners, it.w, it.h, e.ratio || null, 3000);
     // warp tanpa inset tambahan di core: core sudah memberi inset kecil
     it.warp = S.warp(it.rgba, it.w, it.h, e.corners, sz.w, sz.h);
-    it.ww = sz.w; it.wh = sz.h; it.warpKey = k; it.prev = null;
+    it.ww = sz.w; it.wh = sz.h; it.warpKey = k; it.prev = null; it.qa = null;
   }
   return it;
 }
@@ -36,13 +36,18 @@ self.onmessage = function (ev) {
       store[e.key] = { rgba: new Uint8ClampedArray(e.buf), w: e.w, h: e.h };
       res = { ok: true };
     } else if (e.op === 'trim') {
-      if (store[e.key]) { store[e.key].warp = null; store[e.key].prev = null; store[e.key].warpKey = null; }
+      if (store[e.key]) { store[e.key].warp = null; store[e.key].prev = null; store[e.key].warpKey = null; store[e.key].qa = null; }
       res = { ok: true };
     } else if (e.op === 'drop') {
       delete store[e.key]; res = { ok: true };
     } else if (e.op === 'detect') {
       var it = store[e.key];
       res = S.detect(it.rgba, it.w, it.h);
+    } else if (e.op === 'assess') {
+      // kejelasan foto: dihitung terpisah dari pratinjau supaya pratinjau tidak tertahan
+      var wa = getWarp(e);
+      if (!wa.qa) wa.qa = S.assess(wa.warp, wa.ww, wa.wh);
+      res = wa.qa;
     } else if (e.op === 'process') {
       var w = getWarp(e), px, pw, ph;
       if (e.preview) {

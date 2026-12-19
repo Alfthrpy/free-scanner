@@ -251,9 +251,9 @@
     var cands = [], eRef = percentile(E, 0.9, 3);
     // seberapa banyak sisi segiempat jatuh di garis tepi yang tegas
     function edgeSupport(q) {
-      var hit = 0, tot = 0;
+      var hit = 0, tot = 0, sides = [];
       for (var e = 0; e < 4; e++) {
-        var a = q[e], b = q[(e + 1) % 4];
+        var a = q[e], b = q[(e + 1) % 4], sh = 0, st = 0;
         for (var j = 1; j < 30; j++) {
           var px = a.x + (b.x - a.x) * j / 30, py = a.y + (b.y - a.y) * j / 30, m = 0;
           for (var oy = -2; oy <= 2; oy++) for (var ox = -2; ox <= 2; ox++) {
@@ -262,26 +262,28 @@
           }
           // tepi bingkai foto dianggap netral
           var atBorder = px < 3 || py < 3 || px > W - 4 || py > H - 4;
-          tot++; hit += atBorder ? 0.25 : Math.min(1, m / (eRef * 0.3));
+          var hv = atBorder ? 0.25 : Math.min(1, m / (eRef * 0.3));
+          tot++; hit += hv; st++; sh += hv;
         }
+        sides.push(sh / st);
       }
-      return hit / tot;
+      return { mean: hit / tot, sides: sides };
     }
     function tryMask(m, label, openR) {
       m = morph(morph(m, W, H, 2, true), W, H, 2, false); // tutup celah
       openR = openR || 2;
       m = morph(morph(m, W, H, openR, false), W, H, openR, true); // buang bintik dan garis tipis
       var comp = largestComponent(m, W, H);
-      if (comp.area < N * 0.08) return;
+      if (comp.area < N * 0.02) return; // 2%: KTP/struk yang difoto agak jauh tetap terdeteksi
       var mq = maskQuad(comp.mask, W, H);
       if (!mq) return;
       var qa = polyArea(mq.quad), frac = qa / N;
       if (frac > 0.985) return; // seluruh bingkai, tidak informatif
       var fill = comp.area / qa, hullFit = qa / mq.hullArea;
       var fillScore = Math.max(0, 1 - Math.abs(1 - fill) * 2.5);
-      var sup = edgeSupport(mq.quad);
+      var es = edgeSupport(mq.quad), sup = es.mean;
       var score = fillScore * Math.pow(hullFit, 3) * Math.pow(frac, 0.35) * Math.pow(sup, 1.5);
-      cands.push({ quad: mq.quad, score: score, label: label, frac: frac, fill: fill, hullFit: hullFit, sup: sup });
+      cands.push({ quad: mq.quad, score: score, label: label, frac: frac, fill: fill, hullFit: hullFit, sup: sup, sides: es.sides });
     }
     var mask = new Uint8Array(N), t;
     t = otsu(D, N); for (i = 0; i < N; i++) mask[i] = D[i] > t ? 1 : 0; tryMask(mask, 'warna');
@@ -322,7 +324,9 @@
     } else { quad = best.quad; conf = Math.min(1, best.score); }
     var full = quad.map(function (p) { return { x: p.x / sm.s, y: p.y / sm.s }; });
     if (conf > 0) full = refine(rgba, w, h, full);
-    return { corners: full, confidence: conf, method: best ? best.label : 'none', cands: cands.map(function (c) { return { l: c.label, s: +c.score.toFixed(3), f: +c.frac.toFixed(2), e: +c.sup.toFixed(2), a: c.agree, q: c.quad.map(function (p) { return [Math.round(p.x / sm.s), Math.round(p.y / sm.s)]; }) }; }) };
+    // sudut yang menempel tepi foto = kertas kemungkinan terpotong
+    var mx = w * 0.012, my = h * 0.012, touches = full.map(function (p) { return conf > 0 && (p.x < mx || p.y < my || p.x > w - mx || p.y > h - my); });
+    return { corners: full, confidence: conf, method: best ? best.label : 'none', sides: conf > 0 && best ? best.sides.map(function (v) { return +v.toFixed(2); }) : null, touches: touches, cands: cands.map(function (c) { return { l: c.label, s: +c.score.toFixed(3), f: +c.frac.toFixed(2), e: +c.sup.toFixed(2), a: c.agree, q: c.quad.map(function (p) { return [Math.round(p.x / sm.s), Math.round(p.y / sm.s)]; }) }; }) };
   }
 
   // Haluskan posisi tiap sisi dengan mencari gradien terkuat di sepanjang garis normal
@@ -671,7 +675,91 @@
     return out;
   }
 
-  var API = { suggestMode: suggestMode, detect: detect, warp: warp, outputSize: outputSize, aspectRatio: aspectRatio, enhance: enhance, rotate90: rotate90, homography: homography };
+  // ---------- penilaian kualitas foto & orientasi ----------
+  function lumOf(rgba, n) {
+    var L = new Float32Array(n);
+    for (var i = 0; i < n; i++) L[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
+    return L;
+  }
+  function medianOf(a, n) {
+    var b = Array.prototype.slice.call(a, 0, n).sort(function (x, y) { return x - y; });
+    return b[b.length >> 1];
+  }
+
+  // Lebar tepi tulisan (sigma Gaussian, dalam piksel). Tepi tajam ~0.6-1, buram > 2.
+  // Perkiraan: untuk tepi yang diburamkan, gradien puncak = kontras / (sigma * 2.507).
+  function edgeBlur(L, w, h, cMin, gMin) {
+    var sig = new Float32Array(60000), n = 0, k, x, y, i, step = Math.max(1, Math.round(Math.sqrt(w * h / 1.5e6)));
+    for (y = 11; y < h - 11 && n < 60000; y += step) {
+      for (x = 11; x < w - 11 && n < 60000; x += step) {
+        k = y * w + x;
+        var gx = (L[k + 1] - L[k - 1]) * 0.5, gy = (L[k + w] - L[k - w]) * 0.5, ax = Math.abs(gx), ay = Math.abs(gy), g, st, ok;
+        if (ax >= ay) { g = ax; st = 1; ok = g >= Math.abs((L[k] - L[k - 2]) * 0.5) && g >= Math.abs((L[k + 2] - L[k]) * 0.5); }
+        else { g = ay; st = w; ok = g >= Math.abs((L[k] - L[k - 2 * w]) * 0.5) && g >= Math.abs((L[k + 2 * w] - L[k]) * 0.5); }
+        if (!ok || g < gMin) continue;
+        var lo = 1e9, hi = -1e9;
+        for (i = -10; i <= 10; i += 2) { var v = L[k + i * st]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        var C = hi - lo;
+        if (C < cMin) continue;
+        sig[n++] = C / (g * 2.507);
+      }
+    }
+    if (n < 250) return { sigma: null, n: n };
+    return { sigma: medianOf(sig, n), n: n };
+  }
+
+  // Teks menyamping (90°/270°): garis teks membuat profil tinta periodik pada satu sumbu.
+  // Tegak -> profil baris jauh lebih "bergigi" daripada profil kolom; menyamping -> sebaliknya.
+  // Arah putar (kiri/kanan) dan 180° sengaja TIDAK ditebak: tanpa OCR tebakan itu tidak andal
+  // (diuji: salah pada font sans lebar dan teks huruf kapital).
+  function orientation(rgba, w, h) {
+    var sm = downscale(rgba, w, h, 1000), W = sm.w, H = sm.h, N = W * H, i;
+    var L = new Float32Array(N);
+    for (i = 0; i < N; i++) L[i] = 0.299 * sm.r[i] + 0.587 * sm.g[i] + 0.114 * sm.b[i];
+    var bg = background(L, W, H), m = new Uint8Array(N), ink = 0;
+    for (i = 0; i < N; i++) { m[i] = L[i] / Math.max(bg[i], 20) < 0.62 ? 1 : 0; ink += m[i]; }
+    if (ink < N * 0.004) return { sideways: false, ratio: null };
+    function peaky(byRow) {
+      var len = byRow ? H : W, other = byRow ? W : H, prof = new Float32Array(len), a, b;
+      for (a = 0; a < len; a++) { var c = 0; for (b = 0; b < other; b++) c += byRow ? m[a * W + b] : m[b * W + a]; prof[a] = c; }
+      var mean = 0, v = 0; for (a = 0; a < len; a++) mean += prof[a]; mean /= len;
+      for (a = 0; a < len; a++) v += (prof[a] - mean) * (prof[a] - mean);
+      return (v / len) / (mean * mean + 1e-6);
+    }
+    var ratio = peaky(true) / (peaky(false) + 1e-6);   // baris / kolom
+    return { sideways: ratio < 0.5, ratio: +ratio.toFixed(2) };
+  }
+
+  // Kualitas hasil luruskan: buram, silau (pantulan), gelap. Dipanggil pada foto kamera.
+  function assess(rgba, w, h) {
+    var N = w * h, L = lumOf(rgba, N), i;
+    // lintasan 1: tepi tegas. Lintasan 2 (kontras rendah) menangkap teks yang sudah sangat buram
+    var blur = edgeBlur(L, w, h, 60, 5);
+    if (blur.sigma == null) blur = edgeBlur(L, w, h, 24, 1.6);
+    // Normalkan ke ukuran fisik (px per mm), bukan ke sisi panjang: kartu (KTP, 85,6 mm) yang
+    // kecil di piksel tetap harus dinilai adil terhadap halaman A4 (297 mm). Skala 8,4 px/mm = A4 di 2500 px.
+    // Teks kartu lebih kecil dari teks surat, jadi toleransinya lebih ketat (x0,7).
+    var rr = Math.max(w, h) / Math.min(w, h), card = rr > 1.45 && rr < 1.75;
+    var pxPerMm = Math.max(w, h) / (card ? 85.6 : 297);
+    var sigmaN = blur.sigma == null ? null : (blur.sigma / pxPerMm) * 8.4 / (card ? 0.7 : 1);
+    var clipped = 0, step = Math.max(1, Math.floor(N / 400000)), cnt = 0;
+    for (i = 0; i < N; i += step) {
+      if (rgba[i * 4] > 250 && rgba[i * 4 + 1] > 250 && rgba[i * 4 + 2] > 250) clipped++;
+      cnt++;
+    }
+    var clipFrac = clipped / cnt, p10 = percentile(L, 0.1, 7), p90 = percentile(L, 0.9, 7);
+    var out = {
+      sigma: sigmaN == null ? null : +sigmaN.toFixed(2),
+      blur: sigmaN == null ? 'unknown' : sigmaN > 3.2 ? 'bad' : sigmaN > 2.0 ? 'soft' : 'ok',
+      glare: clipFrac > 0.03 && clipFrac < 0.6 && p10 < 235,
+      clip: +clipFrac.toFixed(3),
+      dark: p90 < 105
+    };
+    out.orient = orientation(rgba, w, h);
+    return out;
+  }
+
+  var API = { suggestMode: suggestMode, detect: detect, warp: warp, outputSize: outputSize, aspectRatio: aspectRatio, enhance: enhance, rotate90: rotate90, homography: homography, assess: assess, orientation: orientation, edgeBlur: edgeBlur };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.ScanCore = API;
 })(typeof self !== 'undefined' ? self : this);
